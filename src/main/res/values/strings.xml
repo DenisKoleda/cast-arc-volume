@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cast ARC Volume</string>
+    <string name="enable_service">Enable</string>
+    <string name="disable_service">Disable</string>
+    <string name="status_permission_required">Use ADB to grant permission to read audio and HDMI status.</string>
+    <string name="status_disabled">The service is off.</string>
+    <string name="status_starting">Starting the service…</string>
+    <string name="notification_channel">Cast volume over HDMI ARC</string>
+    <string name="notification_description">Controls soundbar volume during Google Cast playback</string>
+    <string name="status_ready">Ready. Adjust the volume in your casting app.</string>
+    <string name="status_waiting_arc">Waiting for an HDMI ARC soundbar.</string>
+    <string name="status_diagnostics_unavailable">Android audio diagnostics are unavailable.</string>
+    <string name="status_waiting_cast">Waiting for the next Cast volume change.</string>
+    <string name="status_request_failed">The volume change failed. Waiting for the next request.</string>
+    <string name="status_checking_mute">Checking mute status.</string>
+    <string name="status_mute_unconfirmed">The soundbar did not confirm its mute state.</string>
+    <string name="status_muted">Sound muted</string>
+    <string name="status_unmuted">Sound on</string>
+    <string name="status_soundbar_unavailable">Soundbar unavailable.</string>
+    <string name="status_remote_override">Volume changed with the remote.</string>
+    <string name="status_step_unconfirmed">The soundbar did not confirm the next volume step.</string>
+    <string name="soundbar_volume">Soundbar volume %1$d</string>
+</resources>

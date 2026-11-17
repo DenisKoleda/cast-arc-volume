@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cast ARC Volume</string>
+    <string name="enable_service">Включить</string>
+    <string name="disable_service">Выключить</string>
+    <string name="status_permission_required">Выдайте через ADB разрешение на чтение состояния звука и HDMI.</string>
+    <string name="status_disabled">Сервис выключен.</string>
+    <string name="status_starting">Запуск сервиса…</string>
+    <string name="notification_channel">Громкость Chromecast через HDMI ARC</string>
+    <string name="notification_description">Управление громкостью саундбара во время трансляции Google Cast</string>
+    <string name="status_ready">Готово. Меняйте громкость в приложении, из которого запущена трансляция.</string>
+    <string name="status_waiting_arc">Ожидаю саундбар на HDMI ARC.</string>
+    <string name="status_diagnostics_unavailable">Диагностика звука Android недоступна.</string>
+    <string name="status_waiting_cast">Ожидаю новое изменение громкости из Cast.</string>
+    <string name="status_request_failed">Громкость изменить не удалось. Ожидаю следующую команду.</string>
+    <string name="status_checking_mute">Проверяю отключение звука.</string>
+    <string name="status_mute_unconfirmed">Саундбар не подтвердил состояние звука.</string>
+    <string name="status_muted">Звук выключен</string>
+    <string name="status_unmuted">Звук включён</string>
+    <string name="status_soundbar_unavailable">Саундбар недоступен.</string>
+    <string name="status_remote_override">Громкость изменена с пульта.</string>
+    <string name="status_step_unconfirmed">Саундбар не подтвердил следующий шаг.</string>
+    <string name="soundbar_volume">Громкость саундбара %1$d</string>
+</resources>
