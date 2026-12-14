@@ -33,4 +33,6 @@
     <string name="link_muted">HDMI ARC    •    Без звука    ·    %1$d</string>
     <string name="link_level">HDMI ARC    •    Саундбар    ·    %1$d</string>
     <string name="link_idle">HDMI ARC    •    Нет данных</string>
+    <string name="undo_mute_on">Двойное «−» · Вернуть звук</string>
+    <string name="undo_mute_off">Двойное «−» · Выключить звук</string>
 </resources>

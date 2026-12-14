@@ -11,8 +11,8 @@ android {
         applicationId 'dev.arcvolume.castbridge'
         minSdk 34
         targetSdk 34
-        versionCode 7
-        versionName '1.5.0'
+        versionCode 10
+        versionName '1.5.3'
     }
 
     compileOptions {

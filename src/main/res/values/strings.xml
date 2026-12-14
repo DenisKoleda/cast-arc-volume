@@ -33,4 +33,6 @@
     <string name="link_muted">HDMI ARC    •    Muted    ·    %1$d</string>
     <string name="link_level">HDMI ARC    •    Soundbar    ·    %1$d</string>
     <string name="link_idle">HDMI ARC    •    No reading</string>
+    <string name="undo_mute_on">Double press − · Restore sound</string>
+    <string name="undo_mute_off">Double press − · Mute</string>
 </resources>

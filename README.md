@@ -40,6 +40,7 @@ The settings screen shows the last level reported by the soundbar over HDMI and 
 
 - **Volume indicator** hides or shows the overlay without disabling Cast control.
 - **Position** cycles through top right, bottom right and bottom center. Use the left and right buttons or press OK.
+- **Double press −** defaults to **Mute** on Xiaomi TVs with Quick Mute. Select **Restore sound** to let the running service undo the shortcut after the soundbar confirms mute. Audio may briefly drop out in this mode.
 - **Preview indicator** shows an in-app sample for about two seconds without changing the volume. It uses level 25 when HDMI data is unavailable. Showing the indicator over other apps requires overlay permission.
 
 ## Troubleshooting

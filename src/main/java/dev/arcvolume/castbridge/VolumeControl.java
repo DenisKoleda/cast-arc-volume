@@ -5,9 +5,10 @@ import dev.arcvolume.castbridge.Diagnostics.HdmiState;
 
 /** Runs only on the service worker. Wall time identifies Cast events, elapsed time bounds CEC work. */
 final class VolumeControl {
-    enum Action { NONE, RAISE, LOWER, TOGGLE_MUTE }
+    enum Action { NONE, RAISE, LOWER, TOGGLE_MUTE, UNDO_QUICK_MUTE }
 
     private static final long REQUEST_MAX_AGE_MS = 3000;
+    private static final long QUICK_MUTE_WINDOW_MS = 1100;
     private static final long REPORT_TIMEOUT_MS = 1500;
     private static final long FOLLOW_TIMEOUT_MS = 45_000;
     private static final long REPORT_CHECK_MS = 60;
@@ -17,6 +18,7 @@ final class VolumeControl {
 
     private long lastRequestMillis;
     private long lastMuteMillis;
+    private long lastQuickMuteMillis;
     private long clockOffset;
     private int target = -1;
     private long followUntil;
@@ -39,7 +41,7 @@ final class VolumeControl {
     }
 
     void reset(long wall, long elapsed, int reason) {
-        lastRequestMillis = lastMuteMillis = wall;
+        lastRequestMillis = lastMuteMillis = lastQuickMuteMillis = wall;
         clockOffset = wall - elapsed;
         nextStep = 0;
         stop(reason);
@@ -70,11 +72,31 @@ final class VolumeControl {
         lastMuteMillis = Math.max(lastMuteMillis, muteTime);
         lastRequestMillis = Math.max(lastRequestMillis, audio.requestMillis);
 
+        long quick = audio.quickMuteMillis;
+        boolean newShortcut = quick > lastQuickMuteMillis && fresh(wall, quick);
+        boolean undo = newShortcut && audio.undoQuickMute && hdmi.muted && hdmi.volume > 0
+            && quick > audio.otherMuteMillis && quick > muteTime && quick > audio.requestMillis
+            && wall - quick <= QUICK_MUTE_WINDOW_MS;
+        if (hdmi.muted || !audio.arc || !hdmi.active || hdmi.volume < 0 || !audio.undoQuickMute) {
+            lastQuickMuteMillis = Math.max(lastQuickMuteMillis, quick);
+        }
         if (!audio.arc || !hdmi.active) {
             return stop(R.string.status_waiting_arc);
         }
         if (hdmi.volume < 0 || hdmi.volume > 100) {
             return stop(R.string.status_soundbar_unavailable);
+        }
+        // Only undo a fresh Xiaomi shortcut on a confirmed transition. Never retry a toggle.
+        if (undo) {
+            stop(R.string.status_checking_mute);
+            delay = 400;
+            return Action.UNDO_QUICK_MUTE;
+        }
+        // The remote can mute while a Cast step or an unmute confirmation is still pending.
+        if (newShortcut) {
+            stop(R.string.status_remote_override);
+            newMute &= muteTime > quick;
+            newLevel &= audio.requestMillis > quick;
         }
         if (newMute) {
             boolean mute = muteTime == audio.muteMillis;

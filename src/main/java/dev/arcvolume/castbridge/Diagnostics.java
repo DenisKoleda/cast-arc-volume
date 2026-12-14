@@ -23,6 +23,10 @@ final class Diagnostics {
         "^\\s*(\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}:\\d{3}) "
             + "adjustStreamVolume\\(stream:STREAM_MUSIC dir:ADJUST_(MUTE|UNMUTE) flags:0x[0-9a-fA-F]+\\)"
             + " from com\\.google\\.android\\.apps\\.mediashell\\s*$");
+    private static final Pattern MUTE_SOURCE = Pattern.compile(
+        "^\\s*(\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}:\\d{3}) "
+            + "adjustSuggestedStreamVolume\\(sugg:(?:USE_DEFAULT_STREAM_TYPE|STREAM_MUSIC) "
+            + "dir:ADJUST_(MUTE|TOGGLE_MUTE|UNMUTE) flags:0x[0-9a-fA-F]+\\) from (.+?)\\s*$");
     private static final Pattern HDMI_REPORT = Pattern.compile(
         "^\\s*\\[R\\] time=.*? message=<Report Audio Status> 50:7A:([0-9A-Fa-f]{2})\\s*$");
     private static final DateTimeFormatter AUDIO_TIME =
@@ -35,6 +39,9 @@ final class Diagnostics {
         int requestedVolume;
         long muteMillis;
         long unmuteMillis;
+        boolean undoQuickMute;
+        long quickMuteMillis;
+        long otherMuteMillis;
     }
 
     static final class HdmiState {
@@ -71,6 +78,18 @@ final class Diagnostics {
                 sawDevices = true;
                 state.arc = field.contains("hdmi_arc") || field.contains("hdmi_earc");
                 music = false;
+            }
+            if (line.contains("adjustSuggestedStreamVolume(") && line.contains("MUTE")) {
+                Matcher source = MUTE_SOURCE.matcher(line);
+                if (source.matches()) {
+                    long millis = eventTime(source.group(1), wallTime);
+                    if ("MUTE".equals(source.group(2))
+                            && "android/doubleVolumeDownToMute uid:1000".equals(source.group(3))) {
+                        state.quickMuteMillis = Math.max(state.quickMuteMillis, millis);
+                    } else {
+                        state.otherMuteMillis = Math.max(state.otherMuteMillis, millis);
+                    }
+                }
             }
             if (!line.contains("com.google.android.apps.mediashell")) {
                 continue;

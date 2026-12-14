@@ -53,6 +53,7 @@ public final class CastArcVolume extends Activity {
     private static final String MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION";
     private static final String STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE";
     private static final String OVERLAY = "overlay";
+    private static final String UNDO_MUTE = "undo_xiaomi_mute";
     private static final String POSITION = "position";
     private static final int[] POSITIONS = {
         Gravity.TOP | Gravity.END, Gravity.BOTTOM | Gravity.END, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
@@ -71,6 +72,7 @@ public final class CastArcVolume extends Activity {
     private Button toggle;
     private Button overlay;
     private Button position;
+    private Button undoMute;
     private VolumeIndicator sample;
     private final Runnable dismiss = () -> sample.animate().alpha(0).setDuration(180).start();
     private final Runnable refresh = new Runnable() {
@@ -119,6 +121,8 @@ public final class CastArcVolume extends Activity {
         setLabel(overlay, getString(show ? R.string.overlay_on : R.string.overlay_off));
         setLabel(position, getString(R.string.placement, getString(POSITION_LABELS[placement(this)])));
         position.setEnabled(show);
+        setLabel(undoMute, getString(prefs(this).getBoolean(UNDO_MUTE, false)
+            ? R.string.undo_mute_on : R.string.undo_mute_off));
     }
 
     private static void setLabel(TextView view, String text) {
@@ -153,7 +157,7 @@ public final class CastArcVolume extends Activity {
         connection.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         statusView = label(panel, 16, 0xffc4cedc, 7);
         statusView.setMinLines(2);
-        toggle = control(panel, 20);
+        toggle = control(panel, 14);
         toggle.setOnClickListener(view -> {
             boolean enable = !isEnabled(this);
             prefs(this).edit().putBoolean(ENABLED, enable).apply();
@@ -187,7 +191,13 @@ public final class CastArcVolume extends Activity {
             }
             return true;
         });
-        Button preview = control(panel, 9);
+        undoMute = control(panel, 8);
+        undoMute.setOnClickListener(view -> {
+            boolean enabled = !prefs(this).getBoolean(UNDO_MUTE, false);
+            prefs(this).edit().putBoolean(UNDO_MUTE, enabled).apply();
+            render();
+        });
+        Button preview = control(panel, 8);
         preview.setText(R.string.preview);
         preview.setOnClickListener(view -> showSample());
         sample = new VolumeIndicator(this);
@@ -239,7 +249,7 @@ public final class CastArcVolume extends Activity {
         button.setPaddingRelative(dp(19), dp(9), dp(19), dp(9));
         button.setTextSize(17);
         button.setLetterSpacing(0);
-        button.setMinHeight(dp(53));
+        button.setMinHeight(dp(48));
         button.setStateListAnimator(null);
         int[][] states = {{-android.R.attr.state_enabled}, {android.R.attr.state_pressed},
             {android.R.attr.state_focused}, {}};
@@ -433,6 +443,8 @@ public final class CastArcVolume extends Activity {
                 if (stopping || !isEnabled(this)) {
                     return;
                 }
+                state.undoQuickMute = prefs(this).getBoolean(UNDO_MUTE, false)
+                    && level >= 0 && !muted && power.isInteractive();
                 VolumeControl.Action action = control.update(state, hdmi,
                     System.currentTimeMillis(), SystemClock.elapsedRealtime());
                 int current = hdmi.active ? hdmi.volume : -1;
@@ -441,10 +453,17 @@ public final class CastArcVolume extends Activity {
                 }
                 publish(current, hdmi.muted, control.status);
                 if (action != VolumeControl.Action.NONE && !stopping && isEnabled(this)) {
-                    int direction = action == VolumeControl.Action.RAISE ? AudioManager.ADJUST_RAISE
-                        : action == VolumeControl.Action.LOWER ? AudioManager.ADJUST_LOWER
-                        : AudioManager.ADJUST_TOGGLE_MUTE;
-                    audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0);
+                    if (action == VolumeControl.Action.UNDO_QUICK_MUTE) {
+                        if (audio.isStreamMute(AudioManager.STREAM_MUSIC)
+                                && prefs(this).getBoolean(UNDO_MUTE, false)) {
+                            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
+                        }
+                    } else {
+                        int direction = action == VolumeControl.Action.RAISE ? AudioManager.ADJUST_RAISE
+                            : action == VolumeControl.Action.LOWER ? AudioManager.ADJUST_LOWER
+                            : AudioManager.ADJUST_TOGGLE_MUTE;
+                        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0);
+                    }
                 }
                 if (control.delay >= 0) {
                     schedule(control.delay);

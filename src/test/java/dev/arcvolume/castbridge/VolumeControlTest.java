@@ -229,4 +229,87 @@ public final class VolumeControlTest {
         assertEquals(-1, control.delay);
         assertEquals(R.string.status_waiting_cast, control.status);
     }
+
+    @Test public void identifiesOnlySystemQuickMute() throws IOException {
+        String event = " adjustSuggestedStreamVolume(sugg:USE_DEFAULT_STREAM_TYPE dir:ADJUST_MUTE "
+            + "flags:0x1005) from android/doubleVolumeDownToMute uid:1000\n";
+        AudioState parsed = Diagnostics.parseAudio(lines(MUSIC + "12-14 22:12:30:956" + event
+            + "12-14 22:12:31:010" + event.replace("uid:1000", "uid:10001")
+            + "12-14 22:12:31:030" + event.replace("doubleVolumeDownToMute", "WindowManager")),
+            ZonedDateTime.parse("2026-12-14T22:12:31.300+04:00"));
+        assertTrue(parsed.quickMuteMillis > 0);
+        assertEquals(74, parsed.otherMuteMillis - parsed.quickMuteMillis);
+    }
+
+    @Test public void correctsOnlyOnceAfterHdmiConfirmation() {
+        audio.undoQuickMute = true;
+        audio.quickMuteMillis = START + 10;
+        assertEquals(NONE, at(50));
+        hdmi.muted = true;
+        assertEquals(UNDO_QUICK_MUTE, at(340));
+        assertEquals(NONE, at(500));
+        assertEquals(-1, control.delay);
+    }
+
+    @Test public void disabledOptionNeverUnmutes() {
+        audio.quickMuteMillis = START + 10;
+        hdmi.muted = true;
+        assertEquals(NONE, at(350));
+        audio.undoQuickMute = true;
+        assertEquals(NONE, at(500));
+    }
+
+    @Test public void staleShortcutCannotUndoLaterMute() {
+        audio.undoQuickMute = true;
+        audio.quickMuteMillis = START + 10;
+        hdmi.muted = true;
+        assertEquals(NONE, at(1200));
+    }
+
+    @Test public void explicitRemoteMuteWinsOverShortcut() {
+        audio.undoQuickMute = true;
+        audio.quickMuteMillis = START + 10;
+        audio.otherMuteMillis = START + 60;
+        hdmi.muted = true;
+        assertEquals(NONE, at(400));
+    }
+
+    @Test public void explicitCastMuteWinsOverShortcut() {
+        audio.undoQuickMute = true;
+        audio.quickMuteMillis = START + 10;
+        audio.muteMillis = START + 40;
+        hdmi.muted = true;
+        assertEquals(NONE, at(620));
+        assertEquals(R.string.status_muted, control.status);
+    }
+
+    @Test public void doublePressOverridesPendingCastUnmute() {
+        audio.unmuteMillis = START + 10;
+        assertEquals(NONE, at(20));
+        audio.quickMuteMillis = START + 160;
+        hdmi.muted = true;
+        assertEquals(NONE, at(600));
+        assertEquals(R.string.status_muted, control.status);
+        assertEquals(NONE, at(1500));
+        assertEquals(-1, control.delay);
+    }
+
+    @Test public void doublePressStopsCastStepsBeforeHdmiAcknowledgement() {
+        request(25, 10);
+        assertEquals(RAISE, at(15));
+        audio.quickMuteMillis = START + 100;
+        hdmi.volume = 19;
+        assertEquals(NONE, at(200));
+        hdmi.muted = true;
+        assertEquals(NONE, at(440));
+        assertEquals(R.string.status_muted, control.status);
+    }
+
+    @Test public void newCastUnmuteAfterDoublePressStillWorks() {
+        audio.quickMuteMillis = START + 50;
+        hdmi.muted = true;
+        assertEquals(NONE, at(350));
+        audio.unmuteMillis = START + 500;
+        assertEquals(TOGGLE_MUTE, at(1100));
+    }
 }
