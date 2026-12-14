@@ -10,7 +10,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <application android:label="@string/app_name" android:allowBackup="false"
-        android:icon="@android:drawable/ic_lock_silent_mode_off"
+        android:icon="@drawable/ic_arc" android:banner="@drawable/tv_banner"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".CastArcVolume" android:exported="true">
             <intent-filter>

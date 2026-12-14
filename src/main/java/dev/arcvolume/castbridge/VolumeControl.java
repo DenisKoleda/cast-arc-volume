@@ -1,0 +1,166 @@
+package dev.arcvolume.castbridge;
+
+import dev.arcvolume.castbridge.Diagnostics.AudioState;
+import dev.arcvolume.castbridge.Diagnostics.HdmiState;
+
+/** Runs only on the service worker. Wall time identifies Cast events, elapsed time bounds CEC work. */
+final class VolumeControl {
+    enum Action { NONE, RAISE, LOWER, TOGGLE_MUTE }
+
+    private static final long REQUEST_MAX_AGE_MS = 3000;
+    private static final long REPORT_TIMEOUT_MS = 1500;
+    private static final long FOLLOW_TIMEOUT_MS = 45_000;
+    private static final long REPORT_CHECK_MS = 60;
+    private static final long MIN_STEP_INTERVAL_MS = 155;
+    private static final long MUTE_SETTLE_MS = 525;
+    private static final int MAX_PENDING_STEPS = 2;
+
+    private long lastRequestMillis;
+    private long lastMuteMillis;
+    private long clockOffset;
+    private int target = -1;
+    private long followUntil;
+    // With two steps in flight, a partial reply must not extend or expire the other step.
+    private long stepDeadline;
+    private long secondDeadline;
+    private long nextStep;
+    private Boolean desiredMute;
+    private long muteCheckAt;
+    private long muteDeadline;
+    private boolean muteCorrectionSent;
+    private int confirmedVolume;
+    private int pendingSteps;
+    private int stepDirection;
+    long delay = -1;
+    int status = R.string.status_starting;
+
+    VolumeControl(long wall, long elapsed) {
+        reset(wall, elapsed, R.string.status_starting);
+    }
+
+    void reset(long wall, long elapsed, int reason) {
+        lastRequestMillis = lastMuteMillis = wall;
+        clockOffset = wall - elapsed;
+        nextStep = 0;
+        stop(reason);
+    }
+
+    private Action stop(int reason) {
+        desiredMute = null;
+        pendingSteps = 0;
+        target = -1;
+        delay = -1;
+        status = reason;
+        return Action.NONE;
+    }
+
+    private Action waitForReport() {
+        delay = REPORT_CHECK_MS;
+        return Action.NONE;
+    }
+
+    Action update(AudioState audio, HdmiState hdmi, long wall, long now) {
+        delay = -1;
+        if (Math.abs(wall - now - clockOffset) > REQUEST_MAX_AGE_MS) {
+            reset(wall, now, R.string.status_waiting_cast);
+        }
+        long muteTime = Math.max(audio.muteMillis, audio.unmuteMillis);
+        boolean newMute = muteTime > lastMuteMillis && fresh(wall, muteTime);
+        boolean newLevel = audio.requestMillis > lastRequestMillis && fresh(wall, audio.requestMillis);
+        lastMuteMillis = Math.max(lastMuteMillis, muteTime);
+        lastRequestMillis = Math.max(lastRequestMillis, audio.requestMillis);
+
+        if (!audio.arc || !hdmi.active) {
+            return stop(R.string.status_waiting_arc);
+        }
+        if (hdmi.volume < 0 || hdmi.volume > 100) {
+            return stop(R.string.status_soundbar_unavailable);
+        }
+        if (newMute) {
+            boolean mute = muteTime == audio.muteMillis;
+            if (mute) {
+                stop(R.string.status_checking_mute);
+            }
+            desiredMute = mute;
+            muteCheckAt = now + Math.max(0, MUTE_SETTLE_MS - (wall - muteTime));
+            muteDeadline = muteCheckAt + REPORT_TIMEOUT_MS;
+            muteCorrectionSent = false;
+        }
+        if (newLevel && audio.requestMillis > audio.muteMillis) {
+            if (audio.requestedVolume < 0 || audio.requestedVolume > 100) {
+                return stop(R.string.status_request_failed);
+            }
+            target = audio.requestedVolume;
+            followUntil = now + FOLLOW_TIMEOUT_MS;
+        }
+        if (desiredMute != null) {
+            status = R.string.status_checking_mute;
+            if (now < muteCheckAt) {
+                return waitForReport();
+            }
+            if (now >= muteDeadline) {
+                return stop(R.string.status_mute_unconfirmed);
+            }
+            if (hdmi.muted != desiredMute) {
+                delay = REPORT_CHECK_MS;
+                if (muteCorrectionSent) {
+                    return Action.NONE;
+                }
+                // Xiaomi sends the same toggle for both directions. Never repeat an unconfirmed toggle.
+                muteCorrectionSent = true;
+                return Action.TOGGLE_MUTE;
+            }
+            desiredMute = null;
+        }
+        if (hdmi.muted) {
+            return stop(R.string.status_muted);
+        }
+        if (target < 0) {
+            return stop(R.string.status_ready);
+        }
+        if (now >= followUntil) {
+            return stop(R.string.status_waiting_cast);
+        }
+        status = R.string.status_adjusting;
+        if (pendingSteps > 0) {
+            if (now >= stepDeadline) {
+                return stop(R.string.status_step_unconfirmed);
+            }
+            int movement = (hdmi.volume - confirmedVolume) * stepDirection;
+            if (movement < 0 || movement > pendingSteps) {
+                return stop(R.string.status_remote_override);
+            }
+            pendingSteps -= movement;
+            if (movement > 0 && pendingSteps > 0) {
+                stepDeadline = secondDeadline;
+            }
+        }
+        confirmedVolume = hdmi.volume;
+        if (pendingSteps == 0 && confirmedVolume == target) {
+            return stop(R.string.status_ready);
+        }
+        int projected = confirmedVolume + pendingSteps * stepDirection;
+        int direction = Integer.compare(target, projected);
+        if (pendingSteps >= MAX_PENDING_STEPS || (pendingSteps > 0 && direction != stepDirection)) {
+            return waitForReport();
+        }
+        if (now < nextStep) {
+            delay = Math.min(REPORT_CHECK_MS, nextStep - now);
+            return Action.NONE;
+        }
+        if (pendingSteps == 0) {
+            stepDeadline = now + REPORT_TIMEOUT_MS;
+        } else {
+            secondDeadline = now + REPORT_TIMEOUT_MS;
+        }
+        pendingSteps++;
+        stepDirection = direction;
+        nextStep = now + MIN_STEP_INTERVAL_MS;
+        delay = REPORT_CHECK_MS;
+        return direction > 0 ? Action.RAISE : Action.LOWER;
+    }
+
+    private static boolean fresh(long wall, long event) {
+        return event > 0 && wall >= event && wall - event <= REQUEST_MAX_AGE_MS;
+    }
+}

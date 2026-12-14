@@ -10,6 +10,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -19,6 +21,8 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -30,23 +34,16 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
-import java.io.BufferedReader;
+import dev.arcvolume.castbridge.Diagnostics.HdmiState;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
-import java.time.DateTimeException;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
-import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public final class CastArcVolume extends Activity {
     private static final String TAG = "CastArcVolume";
@@ -55,78 +52,236 @@ public final class CastArcVolume extends Activity {
     private static final String VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION";
     private static final String MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION";
     private static final String STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE";
-    private static volatile String serviceStatus;
+    private static final String OVERLAY = "overlay";
+    private static final String POSITION = "position";
+    private static final int[] POSITIONS = {
+        Gravity.TOP | Gravity.END, Gravity.BOTTOM | Gravity.END, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
+    };
+    private static final int[] POSITION_LABELS = {
+        R.string.top_right, R.string.bottom_right, R.string.bottom_center
+    };
+    private static final int GOLD = 0xffffd39b;
+    private static final int INK = 0xff101c2b;
+    private static volatile int serviceStatus;
+    private static volatile int level = -1;
+    private static volatile boolean muted;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView statusView;
+    private TextView connection;
     private Button toggle;
+    private Button overlay;
+    private Button position;
+    private VolumeIndicator sample;
+    private final Runnable dismiss = () -> sample.animate().alpha(0).setDuration(180).start();
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
-            boolean permitted = hasDiagnostics(CastArcVolume.this);
-            boolean enabled = isEnabled(CastArcVolume.this);
-            if (!permitted) {
-                statusView.setText(getString(R.string.status_permission_required));
-            } else if (!enabled) {
-                statusView.setText(getString(R.string.status_disabled));
-            } else if (serviceStatus == null) {
-                statusView.setText(getString(R.string.status_starting));
-            } else {
-                statusView.setText(serviceStatus);
-            }
-            toggle.setEnabled(permitted);
-            toggle.setText(enabled ? getString(R.string.disable_service) : getString(R.string.enable_service));
+            render();
             ui.postDelayed(this, 600);
         }
     };
 
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(TAG, MODE_PRIVATE);
+    }
+
+    private static int placement(Context context) {
+        int value = prefs(context).getInt(POSITION, 0);
+        return value >= 0 && value < POSITIONS.length ? value : 0;
+    }
+
+    private static boolean overlayEnabled(Context context) {
+        return prefs(context).getBoolean(OVERLAY, true);
+    }
+
+    private void render() {
+        boolean permitted = hasDiagnostics(this);
+        boolean enabled = isEnabled(this);
+        boolean allowed = Settings.canDrawOverlays(this);
+        boolean show = overlayEnabled(this);
+        int status = serviceStatus;
+        int volume = level;
+        if (!permitted) {
+            status = R.string.status_permission_required;
+        } else if (!enabled) {
+            status = R.string.status_disabled;
+        } else if (status == 0) {
+            status = R.string.status_starting;
+        } else if (show && !allowed && status == R.string.status_ready) {
+            status = R.string.overlay_permission;
+        }
+        setLabel(statusView, getString(status));
+        boolean connected = enabled && permitted && volume >= 0;
+        connection.setTextColor(connected ? 0xff95e6ca : 0xffbfcbdd);
+        setLabel(connection, connected ? getString(muted ? R.string.link_muted : R.string.link_level, volume)
+            : getString(R.string.link_idle));
+        toggle.setEnabled(permitted || enabled);
+        setLabel(toggle, getString(enabled ? R.string.disable_service : R.string.enable_service));
+        setLabel(overlay, getString(show ? R.string.overlay_on : R.string.overlay_off));
+        setLabel(position, getString(R.string.placement, getString(POSITION_LABELS[placement(this)])));
+        position.setEnabled(show);
+    }
+
+    private static void setLabel(TextView view, String text) {
+        if (!text.contentEquals(view.getText())) {
+            view.setText(text);
+        }
+    }
+
     @Override protected void onCreate(Bundle savedState) {
         super.onCreate(savedState);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundResource(R.drawable.dusk);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFillViewport(true);
+        root.addView(scroll, new FrameLayout.LayoutParams(
+            Math.min(dp(490), getResources().getDisplayMetrics().widthPixels), -1));
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER_VERTICAL);
-        panel.setPadding(dp(48), dp(28), dp(48), dp(28));
-        panel.setBackgroundColor(Color.rgb(16, 21, 30));
+        panel.setPadding(dp(54), dp(28), dp(34), dp(48));
+        scroll.addView(panel, new ScrollView.LayoutParams(-1, -2));
 
-        TextView title = new TextView(this);
-        title.setText(getString(R.string.app_name));
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(32);
-        panel.addView(title);
-
-        statusView = new TextView(this);
-        statusView.setTextColor(Color.rgb(190, 205, 220));
-        statusView.setTextSize(17);
-        statusView.setPadding(0, dp(14), 0, dp(24));
-        panel.addView(statusView);
-
-        toggle = new Button(this);
-        toggle.setAllCaps(false);
+        TextView title = label(panel, 32, Color.WHITE, 0);
+        title.setTypeface(Typeface.create(Typeface.SANS_SERIF, 650, false));
+        title.setText(R.string.app_name);
+        android.graphics.drawable.Drawable logo = getDrawable(R.drawable.ic_arc);
+        logo.setBounds(0, 0, dp(40), dp(40));
+        title.setCompoundDrawablesRelative(logo, null, null, null);
+        title.setCompoundDrawablePadding(dp(12));
+        connection = label(panel, 15, GOLD, 15);
+        connection.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        statusView = label(panel, 16, 0xffc4cedc, 7);
+        statusView.setMinLines(2);
+        toggle = control(panel, 20);
         toggle.setOnClickListener(view -> {
             boolean enable = !isEnabled(this);
-            getSharedPreferences(TAG, MODE_PRIVATE).edit().putBoolean(ENABLED, enable).apply();
+            prefs(this).edit().putBoolean(ENABLED, enable).apply();
             if (enable) {
-                startForegroundService(new Intent(this, Bridge.class));
+                startBridge(this);
             } else {
                 stopService(new Intent(this, Bridge.class));
             }
-            ui.removeCallbacks(refresh);
-            ui.post(refresh);
+            render();
         });
-        panel.addView(toggle, new LinearLayout.LayoutParams(dp(188), dp(54)));
-        setContentView(panel);
-        toggle.requestFocus();
+        overlay = control(panel, 9);
+        overlay.setOnClickListener(view -> {
+            boolean show = !overlayEnabled(this);
+            prefs(this).edit().putBoolean(OVERLAY, show).apply();
+            if (show) {
+                showSample();
+            } else {
+                sample.animate().cancel();
+                sample.setAlpha(0f);
+            }
+            render();
+        });
+        position = control(panel, 9);
+        position.setOnClickListener(view -> move(1));
+        position.setOnKeyListener((view, code, event) -> {
+            if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) {
+                return false;
+            }
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                move(code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+            }
+            return true;
+        });
+        Button preview = control(panel, 9);
+        preview.setText(R.string.preview);
+        preview.setOnClickListener(view -> showSample());
+        sample = new VolumeIndicator(this);
+        sample.setAlpha(0f);
+        sample.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        root.addView(sample);
+        setContentView(root);
+        render();
+        (toggle.isEnabled() ? toggle : overlay).requestFocus();
+    }
+
+    private void move(int delta) {
+        int next = (placement(this) + delta + POSITIONS.length) % POSITIONS.length;
+        prefs(this).edit().putInt(POSITION, next).apply();
+        render();
+        showSample();
+    }
+
+    private void showSample() {
+        int index = placement(this);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+            dp(VolumeIndicator.WIDTH), dp(VolumeIndicator.HEIGHT), POSITIONS[index]);
+        params.setMargins(dp(32), dp(29), dp(32), dp(29));
+        sample.setLayoutParams(params);
+        int volume = level;
+        sample.setVolume(volume < 0 ? 25 : volume, volume >= 0 && muted);
+        sample.animate().cancel();
+        sample.animate().alpha(1f).setDuration(100).start();
+        ui.removeCallbacks(dismiss);
+        ui.postDelayed(dismiss, Bridge.INDICATOR_DURATION_MS);
+    }
+
+    private TextView label(LinearLayout panel, int size, int color, int margin) {
+        TextView view = new TextView(this);
+        view.setTextColor(color);
+        view.setTextSize(size);
+        view.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(margin);
+        panel.addView(view, params);
+        return view;
+    }
+
+    private Button control(LinearLayout panel, int margin) {
+        Button button = new Button(this);
+        button.setAllCaps(false);
+        button.setFocusable(true);
+        button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        button.setPaddingRelative(dp(19), dp(9), dp(19), dp(9));
+        button.setTextSize(17);
+        button.setLetterSpacing(0);
+        button.setMinHeight(dp(53));
+        button.setStateListAnimator(null);
+        int[][] states = {{-android.R.attr.state_enabled}, {android.R.attr.state_pressed},
+            {android.R.attr.state_focused}, {}};
+        int[] colors = {0x651e3045, 0xffedb473, GOLD, 0xed1b2b40};
+        StateListDrawable background = new StateListDrawable();
+        for (int i = 0; i < states.length; i++) {
+            GradientDrawable shape = new GradientDrawable();
+            shape.setColor(colors[i]);
+            shape.setCornerRadius(dp(13));
+            background.addState(states[i], shape);
+        }
+        button.setBackgroundTintList(null);
+        button.setBackground(background);
+        button.setTextColor(new ColorStateList(states, new int[] {0xff8290a1, INK, INK, Color.WHITE}));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(margin);
+        panel.addView(button, params);
+        return button;
     }
 
     @Override protected void onStart() {
         super.onStart();
         if (isEnabled(this) && hasDiagnostics(this)) {
-            startForegroundService(new Intent(this, Bridge.class));
+            startBridge(this);
         }
         ui.post(refresh);
     }
 
     @Override protected void onStop() {
-        ui.removeCallbacks(refresh);
+        ui.removeCallbacksAndMessages(null);
+        sample.animate().cancel();
+        sample.setAlpha(0f);
         super.onStop();
+    }
+
+    private static void startBridge(Context context) {
+        try {
+            context.startForegroundService(new Intent(context, Bridge.class));
+        } catch (IllegalStateException | SecurityException error) {
+            serviceStatus = R.string.status_start_failed;
+            Log.w(TAG, "Cannot start the volume service", error);
+        }
     }
 
     private int dp(int value) {
@@ -138,25 +293,20 @@ public final class CastArcVolume extends Activity {
     }
 
     private static boolean isEnabled(Context context) {
-        return context.getSharedPreferences(TAG, MODE_PRIVATE).getBoolean(ENABLED, false);
+        return prefs(context).getBoolean(ENABLED, false);
     }
 
     public static final class Boot extends BroadcastReceiver {
         @Override public void onReceive(Context context, Intent intent) {
-            if (isEnabled(context) && hasDiagnostics(context)) {
-                context.startForegroundService(new Intent(context, Bridge.class));
+            String action = intent.getAction();
+            if ((Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action))
+                    && isEnabled(context) && hasDiagnostics(context)) {
+                startBridge(context);
             }
         }
     }
 
     public static final class Bridge extends Service {
-        private static final long REQUEST_MAX_AGE_MS = 3000;
-        private static final long REPORT_TIMEOUT_MS = 1500;
-        private static final long FOLLOW_TIMEOUT_MS = 45_000;
-        private static final long REPORT_CHECK_MS = 60;
-        private static final long MIN_STEP_INTERVAL_MS = 155;
-        private static final long MUTE_SETTLE_MS = 525;
-        private static final int MAX_PENDING_STEPS = 2;
         private static final long INDICATOR_DURATION_MS = 1800;
         private final Handler main = new Handler(Looper.getMainLooper());
         private final Runnable hideIndicator = this::fadeIndicator;
@@ -164,28 +314,21 @@ public final class CastArcVolume extends Activity {
         private WindowManager windows;
         private PowerManager power;
         private VolumeIndicator indicator;
-        private int lastHdmiVolume = -1;
-        private boolean lastHdmiMute;
         private HandlerThread thread;
         private Handler worker;
-        private long lastRequestMillis;
-        private long lastMuteMillis;
-        private int target = -1;
-        private long followUntil;
-        private long stepDeadline;
-        private long nextStep;
-        private Boolean desiredMute;
-        private long muteCheckAt;
-        private long muteDeadline;
-        private boolean muteCorrectionSent;
-        private int confirmedVolume;
-        private int pendingSteps;
-        private int stepDirection;
+        private VolumeControl control;
         private volatile boolean stopping;
+        private long scheduledAt = Long.MAX_VALUE;
+        private int retries;
+        private boolean registered;
         private final Runnable check = this::updateVolume;
         private final BroadcastReceiver volumeEvents = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
-                if (intent.getIntExtra(STREAM_TYPE, -1) == AudioManager.STREAM_MUSIC) {
+                String action = intent.getAction();
+                if (Intent.ACTION_SCREEN_ON.equals(action) || AudioManager.ACTION_HDMI_AUDIO_PLUG.equals(action)) {
+                    retries = 4;
+                    schedule(350);
+                } else if (intent.getIntExtra(STREAM_TYPE, -1) == AudioManager.STREAM_MUSIC) {
                     schedule(35);
                 }
             }
@@ -196,24 +339,39 @@ public final class CastArcVolume extends Activity {
             audio = getSystemService(AudioManager.class);
             windows = getSystemService(WindowManager.class);
             power = getSystemService(PowerManager.class);
-            startForeground(1, notification());
+            try {
+                startForeground(1, notification());
+            } catch (IllegalStateException | SecurityException error) {
+                Log.w(TAG, "Cannot enter foreground", error);
+                serviceStatus = R.string.status_start_failed;
+                stopSelf();
+                return;
+            }
             if (!hasDiagnostics(this) || !isEnabled(this)) {
                 stopSelf();
                 return;
             }
-            lastRequestMillis = System.currentTimeMillis();
-            lastMuteMillis = lastRequestMillis;
+            control = new VolumeControl(System.currentTimeMillis(), SystemClock.elapsedRealtime());
             thread = new HandlerThread(TAG);
             thread.start();
             worker = new Handler(thread.getLooper());
             IntentFilter events = new IntentFilter(VOLUME_CHANGED);
             events.addAction(MUTE_CHANGED);
-            registerReceiver(volumeEvents, events, null,
-                worker, Context.RECEIVER_NOT_EXPORTED);
-            worker.post(this::checkDiagnostics);
+            events.addAction(Intent.ACTION_SCREEN_ON);
+            events.addAction(AudioManager.ACTION_HDMI_AUDIO_PLUG);
+            registerReceiver(volumeEvents, events, null, worker, Context.RECEIVER_NOT_EXPORTED);
+            registered = true;
         }
 
         @Override public int onStartCommand(Intent intent, int flags, int startId) {
+            if (worker == null || !hasDiagnostics(this) || !isEnabled(this)) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            worker.post(() -> {
+                retries = 4;
+                schedule(0);
+            });
             return START_STICKY;
         }
 
@@ -228,12 +386,15 @@ public final class CastArcVolume extends Activity {
                 indicator.animate().cancel();
             }
             removeIndicator();
-            if (worker != null) {
+            if (registered) {
                 unregisterReceiver(volumeEvents);
+            }
+            if (worker != null) {
                 worker.removeCallbacksAndMessages(null);
                 thread.quitSafely();
+                serviceStatus = 0;
             }
-            serviceStatus = null;
+            level = -1;
             super.onDestroy();
         }
 
@@ -252,88 +413,71 @@ public final class CastArcVolume extends Activity {
                 .build();
         }
 
-        private void checkDiagnostics() {
-            try {
-                AudioState audioState = readAudio();
-                HdmiState hdmiState = readHdmi();
-                if (audioState.arc && hdmiState.active && hdmiState.volume >= 0) {
-                    lastHdmiVolume = hdmiState.volume;
-                    lastHdmiMute = hdmiState.muted;
-                    showStatus(getString(R.string.status_ready),
-                        "Ready on HDMI ARC at " + hdmiState.volume);
-                } else {
-                    showStatus(getString(R.string.status_waiting_arc), "Waiting for HDMI ARC audio");
-                }
-            } catch (IOException exception) {
-                stopFollowing(getString(R.string.status_diagnostics_unavailable), exception.getMessage());
-            }
-        }
-
         private void schedule(long delay) {
-            if (!stopping && !worker.hasCallbacks(check)) {
-                worker.postDelayed(check, delay);
+            long when = SystemClock.uptimeMillis() + delay;
+            if (!stopping && when < scheduledAt) {
+                worker.removeCallbacks(check);
+                scheduledAt = when;
+                worker.postAtTime(check, when);
             }
         }
 
         private void updateVolume() {
-            if (stopping) {
+            scheduledAt = Long.MAX_VALUE;
+            if (stopping || !isEnabled(this)) {
                 return;
             }
             try {
-                AudioState audioState = readAudio();
-                long now = SystemClock.elapsedRealtime();
-                updateMuteRequest(audioState, now);
-                if (audioState.requestMillis > lastRequestMillis) {
-                    lastRequestMillis = audioState.requestMillis;
-                    if (isFresh(audioState.requestMillis) && audioState.arc) {
-                        target = audioState.requestedVolume;
-                        followUntil = now + FOLLOW_TIMEOUT_MS;
-                        Log.i(TAG, "Cast requested " + target);
-                    }
-                }
-                if (!audioState.arc) {
-                    lastHdmiVolume = -1;
-                    if (target < 0 && desiredMute == null) {
-                        return;
-                    }
-                    desiredMute = null;
-                    stopFollowing(getString(R.string.status_waiting_cast), "ARC inactive or request expired");
+                Diagnostics.AudioState state = Diagnostics.readAudio();
+                HdmiState hdmi = state.arc ? Diagnostics.readHdmi() : new HdmiState();
+                if (stopping || !isEnabled(this)) {
                     return;
                 }
-                HdmiState hdmiState = readHdmi();
-                observeHdmi(hdmiState, target < 0 && desiredMute == null);
-                if (desiredMute != null && !followMute(now, hdmiState)) {
-                    return;
+                VolumeControl.Action action = control.update(state, hdmi,
+                    System.currentTimeMillis(), SystemClock.elapsedRealtime());
+                int current = hdmi.active ? hdmi.volume : -1;
+                if (current >= 0 && level >= 0 && (current != level || muted != hdmi.muted)) {
+                    main.post(() -> showIndicator(hdmi));
                 }
-                if (target >= 0) {
-                    if (now >= followUntil) {
-                        stopFollowing(getString(R.string.status_waiting_cast), "Volume request expired");
-                    } else {
-                        followVolume(now, hdmiState);
-                    }
+                publish(current, hdmi.muted, control.status);
+                if (action != VolumeControl.Action.NONE && !stopping && isEnabled(this)) {
+                    int direction = action == VolumeControl.Action.RAISE ? AudioManager.ADJUST_RAISE
+                        : action == VolumeControl.Action.LOWER ? AudioManager.ADJUST_LOWER
+                        : AudioManager.ADJUST_TOGGLE_MUTE;
+                    audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0);
                 }
-            } catch (IOException | RuntimeException exception) {
-                desiredMute = null;
-                stopFollowing(getString(R.string.status_request_failed), exception.getMessage());
+                if (control.delay >= 0) {
+                    schedule(control.delay);
+                } else if (current < 0) {
+                    retryConnection();
+                }
+            } catch (IOException | RuntimeException error) {
+                int failure = error instanceof IOException ? R.string.status_diagnostics_unavailable
+                    : R.string.status_request_failed;
+                control.reset(System.currentTimeMillis(), SystemClock.elapsedRealtime(), failure);
+                publish(-1, false, failure);
+                Log.w(TAG, "Volume check failed", error);
+                retryConnection();
             }
         }
 
-        private void observeHdmi(HdmiState hdmi, boolean external) {
-            if (!hdmi.active || hdmi.volume < 0) {
-                lastHdmiVolume = -1;
-                return;
+        private void publish(int current, boolean silent, int status) {
+            if (!stopping) {
+                muted = silent;
+                level = current;
+                serviceStatus = status;
             }
-            boolean changed = lastHdmiVolume >= 0
-                && (hdmi.volume != lastHdmiVolume || hdmi.muted != lastHdmiMute);
-            lastHdmiVolume = hdmi.volume;
-            lastHdmiMute = hdmi.muted;
-            if (external && changed) {
-                main.post(() -> showIndicator(hdmi));
+        }
+
+        private void retryConnection() {
+            if (retries > 0) {
+                retries--;
+                schedule(1500);
             }
         }
 
         private void showIndicator(HdmiState hdmi) {
-            if (stopping || !power.isInteractive() || !Settings.canDrawOverlays(this)) {
+            if (stopping || !overlayEnabled(this) || !power.isInteractive() || !Settings.canDrawOverlays(this)) {
                 return;
             }
             if (indicator == null) {
@@ -349,9 +493,10 @@ public final class CastArcVolume extends Activity {
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                     PixelFormat.TRANSLUCENT);
                 params.setTitle("Cast ARC Volume — HDMI");
-                params.gravity = Gravity.TOP | Gravity.END;
-                params.x = pixels(24);
-                params.y = pixels(26);
+                int index = placement(this);
+                params.gravity = POSITIONS[index];
+                params.x = index == 2 ? 0 : pixels(32);
+                params.y = pixels(29);
                 indicator.setAlpha(0f);
                 try {
                     windows.addView(indicator, params);
@@ -363,7 +508,6 @@ public final class CastArcVolume extends Activity {
             if (indicator.getAlpha() < 1f) {
                 indicator.animate().alpha(1f).setDuration(120).start();
             }
-            Log.i(TAG, hdmi.muted ? "Showing HDMI mute" : "Showing HDMI volume " + hdmi.volume);
             main.removeCallbacks(hideIndicator);
             main.postDelayed(hideIndicator, INDICATOR_DURATION_MS);
         }
@@ -384,121 +528,15 @@ public final class CastArcVolume extends Activity {
         private int pixels(int dp) {
             return Math.round(dp * getResources().getDisplayMetrics().density);
         }
-
-        private void updateMuteRequest(AudioState state, long now) {
-            long commandMillis = Math.max(state.muteMillis, state.unmuteMillis);
-            if (commandMillis <= lastMuteMillis || !isFresh(commandMillis)) {
-                return;
-            }
-            lastMuteMillis = commandMillis;
-            desiredMute = commandMillis == state.muteMillis;
-            long age = System.currentTimeMillis() - commandMillis;
-            muteCheckAt = now + Math.max(0, MUTE_SETTLE_MS - age);
-            muteDeadline = muteCheckAt + REPORT_TIMEOUT_MS;
-            muteCorrectionSent = false;
-            if (desiredMute) {
-                if (state.requestMillis <= commandMillis) {
-                    lastRequestMillis = Math.max(lastRequestMillis, state.requestMillis);
-                }
-                stopFollowing(getString(R.string.status_checking_mute), "Cast requested mute");
-            }
-        }
-
-        private boolean followMute(long now, HdmiState hdmi) {
-            if (now < muteCheckAt) {
-                schedule(REPORT_CHECK_MS);
-                return false;
-            }
-            if (!hdmi.active || hdmi.volume < 0 || now >= muteDeadline || stopping) {
-                desiredMute = null;
-                stopFollowing(getString(R.string.status_mute_unconfirmed), "HDMI mute status unavailable");
-                return false;
-            }
-            if (hdmi.muted == desiredMute) {
-                desiredMute = null;
-                showStatus(hdmi.muted ? getString(R.string.status_muted) : getString(R.string.status_unmuted),
-                    hdmi.muted ? "Confirmed HDMI mute" : "Confirmed HDMI unmute");
-                return true;
-            }
-            if (!muteCorrectionSent) {
-                // Xiaomi sends the same CEC toggle for mute and unmute.
-                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0);
-                muteCorrectionSent = true;
-                Log.i(TAG, "Correcting HDMI mute to " + desiredMute);
-            }
-            schedule(REPORT_CHECK_MS);
-            return false;
-        }
-
-        private void followVolume(long now, HdmiState hdmi) {
-            if (!hdmi.active || hdmi.volume < 0) {
-                stopFollowing(getString(R.string.status_soundbar_unavailable), "No usable HDMI audio status");
-                return;
-            }
-            if (hdmi.muted) {
-                stopFollowing(getString(R.string.status_muted), "Soundbar is muted");
-                return;
-            }
-            if (pendingSteps > 0) {
-                int movement = (hdmi.volume - confirmedVolume) * stepDirection;
-                if (movement < 0 || movement > pendingSteps) {
-                    stopFollowing(getString(R.string.status_remote_override), "HDMI volume moved outside pending steps");
-                    return;
-                }
-                pendingSteps -= movement;
-                if (pendingSteps > 0 && now >= stepDeadline) {
-                    stopFollowing(getString(R.string.status_step_unconfirmed), "Pending HDMI steps timed out");
-                    return;
-                }
-            }
-            confirmedVolume = hdmi.volume;
-            if (pendingSteps == 0 && confirmedVolume == target) {
-                stopFollowing(getString(R.string.soundbar_volume, hdmi.volume), "Reached HDMI volume " + hdmi.volume);
-                return;
-            }
-            int projectedVolume = confirmedVolume + pendingSteps * stepDirection;
-            int direction = Integer.compare(target, projectedVolume);
-            if (pendingSteps >= MAX_PENDING_STEPS || (pendingSteps > 0 && direction != stepDirection)) {
-                schedule(REPORT_CHECK_MS);
-                return;
-            }
-            if (now < nextStep) {
-                schedule(nextStep - now);
-                return;
-            }
-            if (stopping) {
-                return;
-            }
-            pendingSteps++;
-            stepDirection = direction;
-            stepDeadline = now + REPORT_TIMEOUT_MS;
-            nextStep = now + MIN_STEP_INTERVAL_MS;
-            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, stepDirection > 0
-                ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
-            schedule(REPORT_CHECK_MS);
-        }
-
-        private void stopFollowing(String status, String detail) {
-            target = -1;
-            pendingSteps = 0;
-            showStatus(status, detail);
-        }
-
-        private void showStatus(String status, String detail) {
-            if (!stopping) {
-                serviceStatus = status;
-                Log.i(TAG, detail);
-            }
-        }
     }
 
     private static final class VolumeIndicator extends View {
-        private static final int WIDTH = 266;
+        private static final int WIDTH = 276;
         private static final int HEIGHT = 54;
         private static final int FOREGROUND = 0xfff9fbff;
-        private static final int SURFACE = 0xed141b25;
+        private static final int SURFACE = 0xf0101c2b;
         private static final int TRACK = 0xff343d4b;
-        private static final int ACCENT = 0xffe6bd8b;
+        private static final int ACCENT = GOLD;
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint outline = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint speakerStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -518,7 +556,7 @@ public final class CastArcVolume extends Activity {
 
             speakerStroke.setColor(FOREGROUND);
             speakerStroke.setStyle(Paint.Style.STROKE);
-            speakerStroke.setStrokeWidth(1.4f);
+            speakerStroke.setStrokeWidth(1.9f);
             speakerStroke.setStrokeJoin(Paint.Join.ROUND);
             speakerStroke.setStrokeCap(Paint.Cap.ROUND);
             speaker.moveTo(18, 23);
@@ -529,7 +567,7 @@ public final class CastArcVolume extends Activity {
             speaker.lineTo(18, 31);
             speaker.close();
 
-            digits.setTextSize(27);
+            digits.setTextSize(28);
             digits.setTextAlign(Paint.Align.RIGHT);
             digits.setTypeface(Typeface.create(Typeface.SANS_SERIF, 650, false));
             digits.setFontFeatureSettings("'tnum' 1");
@@ -551,165 +589,33 @@ public final class CastArcVolume extends Activity {
             canvas.scale(getWidth() / (float) WIDTH, getHeight() / (float) HEIGHT);
 
             fill.setColor(SURFACE);
-            canvas.drawRoundRect(1, 1, WIDTH - 1, HEIGHT - 1, 13, 13, fill);
-            canvas.drawRoundRect(1, 1, WIDTH - 1, HEIGHT - 1, 13, 13, outline);
+            canvas.drawRoundRect(1, 1, WIDTH - 1, HEIGHT - 1, 18, 18, fill);
+            canvas.drawRoundRect(1, 1, WIDTH - 1, HEIGHT - 1, 18, 18, outline);
 
+            speakerStroke.setColor(muted ? 0xffffa598 : ACCENT);
             canvas.drawPath(speaker, speakerStroke);
             if (muted) {
-                canvas.drawLine(17, 17, 38, 37, speakerStroke);
+                canvas.drawLine(35, 23, 43, 31, speakerStroke);
+                canvas.drawLine(43, 23, 35, 31, speakerStroke);
             } else {
                 canvas.drawArc(17, 17, 37, 37, -43, 86, false, speakerStroke);
                 canvas.drawArc(12, 12, 42, 42, -40, 80, false, speakerStroke);
             }
 
             float trackLeft = 54;
-            float trackRight = 202;
+            float trackRight = 200;
             fill.setColor(TRACK);
             canvas.drawRoundRect(trackLeft, 23, trackRight, 31, 4, 4, fill);
             if (!muted && level > 0) {
                 float filledRight = trackLeft + (trackRight - trackLeft) * level / 100f;
                 fill.setColor(ACCENT);
                 canvas.drawRoundRect(trackLeft, 23, filledRight, 31, 4, 4, fill);
+                canvas.drawCircle(Math.max(trackLeft + 3, filledRight - 2), 27, 5, fill);
             }
 
-            digits.setColor(muted ? 0xffb9c3d2 : FOREGROUND);
+            digits.setColor(muted ? 0xffffa598 : FOREGROUND);
             canvas.drawText(value, WIDTH - 16, baseline, digits);
             canvas.restoreToCount(save);
         }
-    }
-
-    private static final Pattern CAST_REQUEST = Pattern.compile(
-        "^\\s*(\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}:\\d{3}) "
-            + "setStreamVolume\\(stream:STREAM_MUSIC index:(\\d{1,3}) flags:0x[0-9a-fA-F]+\\)"
-            + " from com\\.google\\.android\\.apps\\.mediashell\\s*$");
-    private static final Pattern CAST_MUTE = Pattern.compile(
-        "^\\s*(\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}:\\d{3}) "
-            + "adjustStreamVolume\\(stream:STREAM_MUSIC dir:ADJUST_(MUTE|UNMUTE) flags:0x[0-9a-fA-F]+\\)"
-            + " from com\\.google\\.android\\.apps\\.mediashell\\s*$");
-    private static final Pattern HDMI_REPORT = Pattern.compile(
-        "^\\s*\\[R\\] time=.*? message=<Report Audio Status> 50:7A:([0-9A-Fa-f]{2})\\s*$");
-    private static final DateTimeFormatter AUDIO_TIME =
-        DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss:SSS", Locale.ROOT);
-
-    private static final class AudioState {
-        boolean arc;
-        long requestMillis;
-        int requestedVolume;
-        long muteMillis;
-        long unmuteMillis;
-    }
-
-    private static final class HdmiState {
-        boolean active;
-        boolean muted;
-        int volume = -1;
-    }
-
-    private static AudioState readAudio() throws IOException {
-        AudioState state = new AudioState();
-        ZoneId zone = ZoneId.systemDefault();
-        ZonedDateTime wallTime = ZonedDateTime.now(zone);
-        boolean music = false;
-        boolean sawMusic = false;
-        Process process = openDump("audio");
-        try (BufferedReader lines = reader(process)) {
-            String line;
-            while ((line = lines.readLine()) != null) {
-                String field = line.trim();
-                if (field.startsWith("- STREAM_")) {
-                    music = field.equals("- STREAM_MUSIC:");
-                    sawMusic |= music;
-                }
-                if (music && field.startsWith("Devices:")) {
-                    state.arc = field.contains("hdmi_arc") || field.contains("hdmi_earc");
-                    music = false;
-                }
-                Matcher match = CAST_REQUEST.matcher(line);
-                if (match.matches()) {
-                    long millis = eventTime(match.group(1), wallTime);
-                    int volume = Integer.parseInt(match.group(2));
-                    if (volume <= 100 && millis >= state.requestMillis) {
-                        state.requestMillis = millis;
-                        state.requestedVolume = volume;
-                    }
-                }
-                Matcher mute = CAST_MUTE.matcher(line);
-                if (mute.matches()) {
-                    long millis = eventTime(mute.group(1), wallTime);
-                    if (mute.group(2).equals("MUTE")) {
-                        state.muteMillis = Math.max(state.muteMillis, millis);
-                    } else {
-                        state.unmuteMillis = Math.max(state.unmuteMillis, millis);
-                    }
-                }
-            }
-        } finally {
-            process.destroy();
-        }
-        if (!sawMusic) {
-            throw new IOException("AudioService dump unavailable for this application");
-        }
-        return state;
-    }
-
-    private static HdmiState readHdmi() throws IOException {
-        HdmiState state = new HdmiState();
-        boolean sawSystemAudio = false;
-        boolean arc = false;
-        boolean earc = false;
-        Process process = openDump("hdmi_control");
-        try (BufferedReader lines = reader(process)) {
-            String line;
-            while ((line = lines.readLine()) != null) {
-                String field = line.trim();
-                if (field.startsWith("mSystemAudioActivated:")) {
-                    sawSystemAudio = true;
-                    state.active = field.endsWith(": true");
-                } else if (field.equals("mArcEstablished: true")) {
-                    arc = true;
-                } else if (field.equals("mEarcConnected: true")) {
-                    earc = true;
-                }
-                Matcher match = HDMI_REPORT.matcher(line);
-                if (match.matches()) {
-                    int report = Integer.parseInt(match.group(1), 16);
-                    state.volume = (report & 127) <= 100 ? report & 127 : -1;
-                    state.muted = (report & 128) != 0;
-                }
-            }
-        } finally {
-            process.destroy();
-        }
-        if (!sawSystemAudio) {
-            throw new IOException("HDMI Control Service dump unavailable for this application");
-        }
-        state.active &= arc || earc;
-        return state;
-    }
-
-    private static Process openDump(String service) throws IOException {
-        return new ProcessBuilder("/system/bin/dumpsys", "-t", "1", service)
-            .redirectErrorStream(true).start();
-    }
-
-    private static BufferedReader reader(Process process) {
-        return new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
-    }
-
-    private static long eventTime(String timestamp, ZonedDateTime now) {
-        try {
-            LocalDateTime event = LocalDateTime.parse(now.getYear() + "-" + timestamp, AUDIO_TIME);
-            if (event.isAfter(now.toLocalDateTime().plusDays(1))) {
-                event = event.minusYears(1);
-            }
-            return event.atZone(now.getZone()).toInstant().toEpochMilli();
-        } catch (DateTimeException exception) {
-            return 0;
-        }
-    }
-
-    private static boolean isFresh(long eventMillis) {
-        long age = System.currentTimeMillis() - eventMillis;
-        return age >= 0 && age <= Bridge.REQUEST_MAX_AGE_MS;
     }
 }
