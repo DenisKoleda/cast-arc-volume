@@ -15,7 +15,10 @@ final class VolumeControl {
     private static final long REPORT_CHECK_MS = 60;
     private static final long MIN_STEP_INTERVAL_MS = 155;
     private static final long MUTE_SETTLE_MS = 525;
+    private static final long REFRESH_DELAY_MS = 700;
+    private static final long REFRESH_HOLD_MS = 1300;
     private static final int MAX_PENDING_STEPS = 2;
+    private static final int MAX_LIMIT_CHECKS = 5;
 
     private long lastRequestMillis;
     private long lastMuteMillis;
@@ -34,6 +37,9 @@ final class VolumeControl {
     private int confirmedVolume;
     private int pendingSteps;
     private int stepDirection;
+    private long refreshAt;
+    private int limitChecks;
+    int maxVolume = 100;
     long delay = -1;
     int status = R.string.status_starting;
 
@@ -50,10 +56,21 @@ final class VolumeControl {
 
     private Action stop(int reason) {
         desiredMute = null;
+        refreshAt = 0;
         pendingSteps = 0;
         target = -1;
         delay = -1;
         status = reason;
+        return Action.NONE;
+    }
+
+    // A remote press can cancel out a step towards the limit. Check again, but not endlessly.
+    private Action interrupt(int reason, int volume) {
+        stop(reason);
+        if (volume > maxVolume && limitChecks < MAX_LIMIT_CHECKS) {
+            limitChecks++;
+            delay = REPORT_TIMEOUT_MS;
+        }
         return Action.NONE;
     }
 
@@ -115,7 +132,10 @@ final class VolumeControl {
             }
             target = audio.requestedVolume;
             followUntil = now + FOLLOW_TIMEOUT_MS;
+            refreshAt = target > maxVolume && hdmi.volume == maxVolume && pendingSteps == 0
+                ? now + REFRESH_DELAY_MS : 0;
         }
+        target = Math.min(target, maxVolume);
         if (desiredMute != null) {
             status = R.string.status_checking_mute;
             if (now < muteCheckAt) {
@@ -138,6 +158,12 @@ final class VolumeControl {
         if (hdmi.muted) {
             return stop(R.string.status_muted);
         }
+        if (hdmi.volume <= maxVolume) {
+            limitChecks = 0;
+        } else if (target < 0) {
+            target = maxVolume;
+            followUntil = now + FOLLOW_TIMEOUT_MS;
+        }
         if (target < 0) {
             return stop(R.string.status_ready);
         }
@@ -147,11 +173,11 @@ final class VolumeControl {
         status = R.string.status_adjusting;
         if (pendingSteps > 0) {
             if (now >= stepDeadline) {
-                return stop(R.string.status_step_unconfirmed);
+                return interrupt(R.string.status_step_unconfirmed, hdmi.volume);
             }
             int movement = (hdmi.volume - confirmedVolume) * stepDirection;
             if (movement < 0 || movement > pendingSteps) {
-                return stop(R.string.status_remote_override);
+                return interrupt(R.string.status_remote_override, hdmi.volume);
             }
             pendingSteps -= movement;
             if (movement > 0 && pendingSteps > 0) {
@@ -160,7 +186,17 @@ final class VolumeControl {
         }
         confirmedVolume = hdmi.volume;
         if (pendingSteps == 0 && confirmedVolume == target) {
-            return stop(R.string.status_ready);
+            if (refreshAt == 0) {
+                return stop(R.string.status_ready);
+            }
+            if (now < refreshAt) {
+                delay = refreshAt - now;
+                return Action.NONE;
+            }
+            // Cast keeps showing a level above the limit until the volume moves. Step down and back once.
+            boolean lower = target == maxVolume;
+            target = lower ? maxVolume - 1 : maxVolume;
+            refreshAt = lower ? now + REFRESH_HOLD_MS : 0;
         }
         int projected = confirmedVolume + pendingSteps * stepDirection;
         int direction = Integer.compare(target, projected);

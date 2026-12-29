@@ -38,6 +38,7 @@ Each CEC step takes time. A larger slider move can take a few seconds to reach t
 
 The settings screen shows the last level reported by the soundbar over HDMI and the service status. The TV remembers your preferences.
 
+- **Maximum volume** limits the soundbar level and is off by default. Use the left and right buttons or press OK. Cast requests stop at the limit. If a remote goes above it, the app steps the soundbar back down.
 - **Volume indicator** hides or shows the overlay without disabling Cast control.
 - **Position** cycles through top right, bottom right and bottom center. Use the left and right buttons or press OK.
 - **Double press −** defaults to **Mute** on Xiaomi TVs with Quick Mute. Select **Restore sound** to let the running service undo the shortcut after the soundbar confirms mute. Audio may briefly drop out in this mode.

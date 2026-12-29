@@ -240,6 +240,75 @@ public final class VolumeControlTest {
         assertEquals(R.string.status_waiting_cast, control.status);
     }
 
+    @Test public void requestAboveLimitStopsAtLimit() {
+        control.maxVolume = 19;
+        request(60, 10);
+        assertEquals(RAISE, at(10));
+        assertEquals(NONE, at(170));
+        hdmi.volume = 19;
+        assertEquals(NONE, at(250));
+        assertEquals(R.string.status_ready, control.status);
+        assertEquals(-1, control.delay);
+    }
+
+    @Test public void levelAboveLimitIsLoweredWithoutARequest() {
+        control.maxVolume = 17;
+        assertEquals(LOWER, at(10));
+        hdmi.volume = 17;
+        assertEquals(NONE, at(250));
+        assertEquals(R.string.status_ready, control.status);
+    }
+
+    @Test public void remoteAboveLimitIsCheckedAgain() {
+        control.maxVolume = 17;
+        assertEquals(LOWER, at(10));
+        hdmi.volume = 19;
+        assertEquals(NONE, at(100));
+        assertEquals(R.string.status_remote_override, control.status);
+        assertEquals(1500, control.delay);
+        assertEquals(LOWER, at(1600));
+    }
+
+    @Test public void unansweredStepsTowardsTheLimitStop() {
+        control.maxVolume = 17;
+        int steps = 0;
+        for (int ms = 10; ms < 60000; ms += 100) {
+            steps += at(ms) == LOWER ? 1 : 0;
+            if (control.delay < 0) {
+                break;
+            }
+        }
+        assertEquals(6, steps);
+        assertEquals(-1, control.delay);
+    }
+
+    @Test public void lowerLimitAppliesDuringAMove() {
+        request(60, 10);
+        assertEquals(RAISE, at(10));
+        control.maxVolume = 19;
+        hdmi.volume = 19;
+        assertEquals(NONE, at(250));
+        assertEquals(R.string.status_ready, control.status);
+    }
+
+    @Test public void requestAboveLimitAtLimitStepsDownAndBackOnce() {
+        control.maxVolume = 18;
+        request(60, 10);
+        assertEquals(NONE, at(10));
+        request(70, 500);
+        assertEquals(NONE, at(500));
+        assertEquals(NONE, at(1100));
+        assertEquals(100, control.delay);
+        assertEquals(LOWER, at(1200));
+        hdmi.volume = 17;
+        assertEquals(NONE, at(1500));
+        assertEquals(RAISE, at(2500));
+        hdmi.volume = 18;
+        assertEquals(NONE, at(2800));
+        assertEquals(R.string.status_ready, control.status);
+        assertEquals(-1, control.delay);
+    }
+
     @Test public void identifiesOnlySystemQuickMute() throws IOException {
         String event = " adjustSuggestedStreamVolume(sugg:USE_DEFAULT_STREAM_TYPE dir:ADJUST_MUTE "
             + "flags:0x1005) from android/doubleVolumeDownToMute uid:1000\n";

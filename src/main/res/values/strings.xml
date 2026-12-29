@@ -20,6 +20,8 @@
     <string name="status_remote_override">Volume changed with the remote.</string>
     <string name="status_step_unconfirmed">The soundbar did not confirm the next volume step.</string>
     <string name="soundbar_volume">Soundbar volume %1$d</string>
+    <string name="limit_on">Maximum volume   ·   %1$d</string>
+    <string name="limit_off">Maximum volume   ·   Off</string>
     <string name="overlay_on">Volume indicator   ·   On</string>
     <string name="overlay_off">Volume indicator   ·   Off</string>
     <string name="placement">Position   ·   %1$s</string>

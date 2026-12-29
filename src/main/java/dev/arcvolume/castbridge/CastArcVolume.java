@@ -55,6 +55,8 @@ public final class CastArcVolume extends Activity {
     private static final String OVERLAY = "overlay";
     private static final String UNDO_MUTE = "undo_xiaomi_mute";
     private static final String POSITION = "position";
+    private static final String MAX_VOLUME = "max_volume";
+    private static final int LIMIT_STEP = 5;
     private static final int[] POSITIONS = {
         Gravity.TOP | Gravity.END, Gravity.BOTTOM | Gravity.END, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
     };
@@ -70,6 +72,7 @@ public final class CastArcVolume extends Activity {
     private TextView statusView;
     private TextView connection;
     private Button toggle;
+    private Button limit;
     private Button overlay;
     private Button position;
     private Button undoMute;
@@ -89,6 +92,10 @@ public final class CastArcVolume extends Activity {
     private static int placement(Context context) {
         int value = prefs(context).getInt(POSITION, 0);
         return value >= 0 && value < POSITIONS.length ? value : 0;
+    }
+
+    private static int maxVolume(Context context) {
+        return Math.max(LIMIT_STEP, Math.min(prefs(context).getInt(MAX_VOLUME, 100), 100));
     }
 
     private static boolean overlayEnabled(Context context) {
@@ -118,6 +125,8 @@ public final class CastArcVolume extends Activity {
             : getString(R.string.link_idle));
         toggle.setEnabled(permitted || enabled);
         setLabel(toggle, getString(enabled ? R.string.disable_service : R.string.enable_service));
+        int max = maxVolume(this);
+        setLabel(limit, max < 100 ? getString(R.string.limit_on, max) : getString(R.string.limit_off));
         setLabel(overlay, getString(show ? R.string.overlay_on : R.string.overlay_off));
         setLabel(position, getString(R.string.placement, getString(POSITION_LABELS[placement(this)])));
         position.setEnabled(show);
@@ -168,6 +177,17 @@ public final class CastArcVolume extends Activity {
             }
             render();
         });
+        limit = control(panel, 9);
+        limit.setOnClickListener(view -> limit(maxVolume(this) > LIMIT_STEP ? -LIMIT_STEP : 100));
+        limit.setOnKeyListener((view, code, event) -> {
+            if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) {
+                return false;
+            }
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                limit(code == KeyEvent.KEYCODE_DPAD_LEFT ? -LIMIT_STEP : LIMIT_STEP);
+            }
+            return true;
+        });
         overlay = control(panel, 9);
         overlay.setOnClickListener(view -> {
             boolean show = !overlayEnabled(this);
@@ -214,6 +234,15 @@ public final class CastArcVolume extends Activity {
         prefs(this).edit().putInt(POSITION, next).apply();
         render();
         showSample();
+    }
+
+    private void limit(int delta) {
+        int next = Math.max(LIMIT_STEP, Math.min(maxVolume(this) + delta, 100));
+        prefs(this).edit().putInt(MAX_VOLUME, next).apply();
+        if (isEnabled(this) && hasDiagnostics(this)) {
+            startBridge(this);
+        }
+        render();
     }
 
     private void showSample() {
@@ -445,6 +474,7 @@ public final class CastArcVolume extends Activity {
                 }
                 state.undoQuickMute = prefs(this).getBoolean(UNDO_MUTE, false)
                     && level >= 0 && !muted && power.isInteractive();
+                control.maxVolume = maxVolume(this);
                 VolumeControl.Action action = control.update(state, hdmi,
                     System.currentTimeMillis(), SystemClock.elapsedRealtime());
                 int current = hdmi.active ? hdmi.volume : -1;
