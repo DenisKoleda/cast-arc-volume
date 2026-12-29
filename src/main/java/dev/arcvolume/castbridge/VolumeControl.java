@@ -10,6 +10,7 @@ final class VolumeControl {
     private static final long REQUEST_MAX_AGE_MS = 3000;
     private static final long QUICK_MUTE_WINDOW_MS = 1100;
     private static final long REPORT_TIMEOUT_MS = 1500;
+    private static final long STEP_TIMEOUT_MS = 4000;
     private static final long FOLLOW_TIMEOUT_MS = 45_000;
     private static final long REPORT_CHECK_MS = 60;
     private static final long MIN_STEP_INTERVAL_MS = 155;
@@ -171,9 +172,9 @@ final class VolumeControl {
             return Action.NONE;
         }
         if (pendingSteps == 0) {
-            stepDeadline = now + REPORT_TIMEOUT_MS;
+            stepDeadline = now + STEP_TIMEOUT_MS;
         } else {
-            secondDeadline = now + REPORT_TIMEOUT_MS;
+            secondDeadline = now + STEP_TIMEOUT_MS;
         }
         pendingSteps++;
         stepDirection = direction;

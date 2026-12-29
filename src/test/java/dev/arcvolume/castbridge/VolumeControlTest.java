@@ -112,10 +112,10 @@ public final class VolumeControlTest {
         assertEquals(NONE, at(164));
         assertEquals(RAISE, at(165));
         assertEquals(NONE, at(400));
-        assertEquals(NONE, at(1510));
+        assertEquals(NONE, at(4010));
         assertEquals(-1, control.delay);
         assertEquals(R.string.status_step_unconfirmed, control.status);
-        assertEquals(NONE, at(1600));
+        assertEquals(NONE, at(4100));
     }
 
     @Test public void noOvershootOrReplayAfterConfirmation() {
@@ -217,8 +217,18 @@ public final class VolumeControlTest {
         request(70, 10);
         assertEquals(RAISE, at(10));
         hdmi.volume++;
-        assertEquals(NONE, at(1700));
+        assertEquals(NONE, at(4200));
         assertEquals(-1, control.delay);
+    }
+
+    @Test public void slowReplyDoesNotEndTheMove() {
+        request(20, 10);
+        assertEquals(RAISE, at(10));
+        assertEquals(RAISE, at(170));
+        assertEquals(NONE, at(1800));
+        hdmi.volume = 20;
+        assertEquals(NONE, at(1900));
+        assertEquals(R.string.status_ready, control.status);
     }
 
     @Test public void pendingTargetCannotOutliveTheWholeRequest() {
