@@ -51,6 +51,19 @@ public final class VolumeControlTest {
         assertEquals(now.toInstant().toEpochMilli() - 1100, parsed.requestMillis);
     }
 
+    @Test public void acceptsSpotifyRequestButNotItsEcho() throws IOException {
+        ZonedDateTime now = ZonedDateTime.parse("2027-01-01T00:00:03Z");
+        String android = " flags:0x2001) from android\n";
+        String spotify = " flags:0x0) from com.spotify.tv.android\n";
+        String request = MUSIC + "01-01 00:00:01:000" + SET + 9 + android + "01-01 00:00:01:500" + SET + 16 + spotify
+            + "01-01 00:00:01:680" + SET + 9 + android + "01-01 00:00:02:000" + SET + 10 + android;
+        AudioState parsed = Diagnostics.parseAudio(lines(request + "01-01 00:00:02:040" + SET + 9 + spotify), now);
+        assertEquals(16, parsed.requestedVolume);
+        assertTrue(parsed.fromSpotify);
+        parsed = Diagnostics.parseAudio(lines(request + "01-01 00:00:02:900" + SET + 9 + spotify), now);
+        assertEquals(9, parsed.requestedVolume);
+    }
+
     @Test public void parsesMuteAndUnmute() throws IOException {
         String adjust = " adjustStreamVolume(stream:STREAM_MUSIC dir:ADJUST_";
         AudioState state = Diagnostics.parseAudio(lines(MUSIC + "01-01 00:00:00:100" + adjust + "MUTE" + CAST
@@ -305,6 +318,15 @@ public final class VolumeControlTest {
         assertEquals(RAISE, at(2500));
         hdmi.volume = 18;
         assertEquals(NONE, at(2800));
+        assertEquals(R.string.status_ready, control.status);
+        assertEquals(-1, control.delay);
+    }
+
+    @Test public void spotifyRequestAboveLimitAtLimitSendsNothing() {
+        control.maxVolume = 18;
+        audio.fromSpotify = true;
+        request(60, 10);
+        assertEquals(NONE, at(10));
         assertEquals(R.string.status_ready, control.status);
         assertEquals(-1, control.delay);
     }

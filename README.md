@@ -12,7 +12,7 @@ Some soundbars accept HDMI-CEC volume up and down but reject requests to set an 
 
 - Android TV or Google TV running Android 14 (API 34) or later.
 - A soundbar connected through HDMI ARC with CEC volume control and audio status reporting enabled.
-- Playback through the TV’s built-in Google Cast receiver.
+- Playback through the TV’s built-in Google Cast receiver or Spotify Connect in the Spotify TV app.
 - The bridge was tested with Spotify, a Xiaomi MiTV-MOEU1 and a Hisense HS3100 running over HDMI ARC. Support on other models depends on the TV’s audio diagnostics and the soundbar’s CEC behavior.
 
 Each CEC step takes time. A larger slider move can take a few seconds to reach the soundbar. The app runs on the TV without an Internet permission. ADB is used for installation and granting permissions.

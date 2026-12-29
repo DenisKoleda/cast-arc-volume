@@ -132,7 +132,7 @@ final class VolumeControl {
             }
             target = audio.requestedVolume;
             followUntil = now + FOLLOW_TIMEOUT_MS;
-            refreshAt = target > maxVolume && hdmi.volume == maxVolume && pendingSteps == 0
+            refreshAt = !audio.fromSpotify && target > maxVolume && hdmi.volume == maxVolume && pendingSteps == 0
                 ? now + REFRESH_DELAY_MS : 0;
         }
         target = Math.min(target, maxVolume);
