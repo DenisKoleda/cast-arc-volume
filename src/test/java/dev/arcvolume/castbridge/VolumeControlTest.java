@@ -51,6 +51,19 @@ public final class VolumeControlTest {
         assertEquals(now.toInstant().toEpochMilli() - 1100, parsed.requestMillis);
     }
 
+    @Test public void acceptsSpotifyRequestButNotItsEcho() throws IOException {
+        ZonedDateTime now = ZonedDateTime.parse("2027-01-01T00:00:03Z");
+        String android = " flags:0x2001) from android\n";
+        String spotify = " flags:0x0) from com.spotify.tv.android\n";
+        String request = MUSIC + "01-01 00:00:01:000" + SET + 9 + android + "01-01 00:00:01:500" + SET + 16 + spotify
+            + "01-01 00:00:01:680" + SET + 9 + android + "01-01 00:00:02:000" + SET + 10 + android;
+        AudioState parsed = Diagnostics.parseAudio(lines(request + "01-01 00:00:02:040" + SET + 9 + spotify), now);
+        assertEquals(16, parsed.requestedVolume);
+        assertTrue(parsed.fromSpotify);
+        parsed = Diagnostics.parseAudio(lines(request + "01-01 00:00:02:900" + SET + 9 + spotify), now);
+        assertEquals(9, parsed.requestedVolume);
+    }
+
     @Test public void parsesMuteAndUnmute() throws IOException {
         String adjust = " adjustStreamVolume(stream:STREAM_MUSIC dir:ADJUST_";
         AudioState state = Diagnostics.parseAudio(lines(MUSIC + "01-01 00:00:00:100" + adjust + "MUTE" + CAST
@@ -112,10 +125,10 @@ public final class VolumeControlTest {
         assertEquals(NONE, at(164));
         assertEquals(RAISE, at(165));
         assertEquals(NONE, at(400));
-        assertEquals(NONE, at(1510));
+        assertEquals(NONE, at(4010));
         assertEquals(-1, control.delay);
         assertEquals(R.string.status_step_unconfirmed, control.status);
-        assertEquals(NONE, at(1600));
+        assertEquals(NONE, at(4100));
     }
 
     @Test public void noOvershootOrReplayAfterConfirmation() {
@@ -217,8 +230,18 @@ public final class VolumeControlTest {
         request(70, 10);
         assertEquals(RAISE, at(10));
         hdmi.volume++;
-        assertEquals(NONE, at(1700));
+        assertEquals(NONE, at(4200));
         assertEquals(-1, control.delay);
+    }
+
+    @Test public void slowReplyDoesNotEndTheMove() {
+        request(20, 10);
+        assertEquals(RAISE, at(10));
+        assertEquals(RAISE, at(170));
+        assertEquals(NONE, at(1800));
+        hdmi.volume = 20;
+        assertEquals(NONE, at(1900));
+        assertEquals(R.string.status_ready, control.status);
     }
 
     @Test public void pendingTargetCannotOutliveTheWholeRequest() {
@@ -228,6 +251,84 @@ public final class VolumeControlTest {
         assertEquals(NONE, at(45010));
         assertEquals(-1, control.delay);
         assertEquals(R.string.status_waiting_cast, control.status);
+    }
+
+    @Test public void requestAboveLimitStopsAtLimit() {
+        control.maxVolume = 19;
+        request(60, 10);
+        assertEquals(RAISE, at(10));
+        assertEquals(NONE, at(170));
+        hdmi.volume = 19;
+        assertEquals(NONE, at(250));
+        assertEquals(R.string.status_ready, control.status);
+        assertEquals(-1, control.delay);
+    }
+
+    @Test public void levelAboveLimitIsLoweredWithoutARequest() {
+        control.maxVolume = 17;
+        assertEquals(LOWER, at(10));
+        hdmi.volume = 17;
+        assertEquals(NONE, at(250));
+        assertEquals(R.string.status_ready, control.status);
+    }
+
+    @Test public void remoteAboveLimitIsCheckedAgain() {
+        control.maxVolume = 17;
+        assertEquals(LOWER, at(10));
+        hdmi.volume = 19;
+        assertEquals(NONE, at(100));
+        assertEquals(R.string.status_remote_override, control.status);
+        assertEquals(1500, control.delay);
+        assertEquals(LOWER, at(1600));
+    }
+
+    @Test public void unansweredStepsTowardsTheLimitStop() {
+        control.maxVolume = 17;
+        int steps = 0;
+        for (int ms = 10; ms < 60000; ms += 100) {
+            steps += at(ms) == LOWER ? 1 : 0;
+            if (control.delay < 0) {
+                break;
+            }
+        }
+        assertEquals(6, steps);
+        assertEquals(-1, control.delay);
+    }
+
+    @Test public void lowerLimitAppliesDuringAMove() {
+        request(60, 10);
+        assertEquals(RAISE, at(10));
+        control.maxVolume = 19;
+        hdmi.volume = 19;
+        assertEquals(NONE, at(250));
+        assertEquals(R.string.status_ready, control.status);
+    }
+
+    @Test public void requestAboveLimitAtLimitStepsDownAndBackOnce() {
+        control.maxVolume = 18;
+        request(60, 10);
+        assertEquals(NONE, at(10));
+        request(70, 500);
+        assertEquals(NONE, at(500));
+        assertEquals(NONE, at(1100));
+        assertEquals(100, control.delay);
+        assertEquals(LOWER, at(1200));
+        hdmi.volume = 17;
+        assertEquals(NONE, at(1500));
+        assertEquals(RAISE, at(2500));
+        hdmi.volume = 18;
+        assertEquals(NONE, at(2800));
+        assertEquals(R.string.status_ready, control.status);
+        assertEquals(-1, control.delay);
+    }
+
+    @Test public void spotifyRequestAboveLimitAtLimitSendsNothing() {
+        control.maxVolume = 18;
+        audio.fromSpotify = true;
+        request(60, 10);
+        assertEquals(NONE, at(10));
+        assertEquals(R.string.status_ready, control.status);
+        assertEquals(-1, control.delay);
     }
 
     @Test public void identifiesOnlySystemQuickMute() throws IOException {

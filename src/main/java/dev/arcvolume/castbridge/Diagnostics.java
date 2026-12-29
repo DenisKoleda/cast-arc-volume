@@ -15,10 +15,12 @@ import java.util.regex.Pattern;
 final class Diagnostics {
     private Diagnostics() {}
 
-    private static final Pattern CAST_REQUEST = Pattern.compile(
+    private static final String SPOTIFY = "com.spotify.tv.android";
+    private static final long SPOTIFY_ECHO_MS = 150;
+    private static final Pattern VOLUME_CHANGE = Pattern.compile(
         "^\\s*(\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}:\\d{3}) "
             + "setStreamVolume\\(stream:STREAM_MUSIC index:(\\d{1,3}) flags:0x[0-9a-fA-F]+\\)"
-            + " from com\\.google\\.android\\.apps\\.mediashell\\s*$");
+            + " from (com\\.google\\.android\\.apps\\.mediashell|com\\.spotify\\.tv\\.android|android)\\s*$");
     private static final Pattern CAST_MUTE = Pattern.compile(
         "^\\s*(\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}:\\d{3}) "
             + "adjustStreamVolume\\(stream:STREAM_MUSIC dir:ADJUST_(MUTE|UNMUTE) flags:0x[0-9a-fA-F]+\\)"
@@ -37,6 +39,7 @@ final class Diagnostics {
         boolean arc;
         long requestMillis;
         int requestedVolume;
+        boolean fromSpotify;
         long muteMillis;
         long unmuteMillis;
         boolean undoQuickMute;
@@ -65,6 +68,9 @@ final class Diagnostics {
         AudioState state = new AudioState();
         boolean music = false;
         boolean sawDevices = false;
+        int lastVolume = -1;
+        int previousVolume = -1;
+        long reportMillis = 0;
         String line;
         while ((line = lines.readLine()) != null) {
             if (line.contains("DUMP TIMEOUT")) {
@@ -91,15 +97,25 @@ final class Diagnostics {
                     }
                 }
             }
-            if (!line.contains("com.google.android.apps.mediashell")) {
+            if (!line.contains("StreamVolume(stream:STREAM_MUSIC")) {
                 continue;
             }
-            Matcher match = CAST_REQUEST.matcher(line);
+            Matcher match = VOLUME_CHANGE.matcher(line);
             if (match.matches()) {
                 long millis = eventTime(match.group(1), wallTime);
                 int volume = Integer.parseInt(match.group(2));
-                if (millis > 0 && millis >= state.requestMillis) {
+                boolean report = "android".equals(match.group(3));
+                boolean spotify = SPOTIFY.equals(match.group(3));
+                // Spotify repeats the previous level right after a step. That echo is not a request.
+                boolean echo = spotify && volume == previousVolume && millis - reportMillis <= SPOTIFY_ECHO_MS;
+                if (report) {
+                    previousVolume = lastVolume;
+                    reportMillis = millis;
+                }
+                lastVolume = volume;
+                if (!report && !echo && millis > 0 && millis >= state.requestMillis) {
                     state.requestMillis = millis;
+                    state.fromSpotify = spotify;
                     state.requestedVolume = volume <= 100 ? volume : -1;
                 }
             }

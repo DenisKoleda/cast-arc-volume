@@ -20,6 +20,8 @@
     <string name="status_remote_override">Громкость изменена с пульта.</string>
     <string name="status_step_unconfirmed">Саундбар не подтвердил следующий шаг.</string>
     <string name="soundbar_volume">Громкость саундбара %1$d</string>
+    <string name="limit_on">Максимальная громкость   ·   %1$d</string>
+    <string name="limit_off">Максимальная громкость   ·   Выкл.</string>
     <string name="overlay_on">Индикатор громкости   ·   Вкл.</string>
     <string name="overlay_off">Индикатор громкости   ·   Выкл.</string>
     <string name="placement">Положение   ·   %1$s</string>
